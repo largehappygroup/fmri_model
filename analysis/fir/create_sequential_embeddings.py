@@ -179,7 +179,15 @@ def process_participants(model_name, model, tokenizer, task):
         for t in look_ahead_times:
             print(f"{person}")
             keystroke_path = f"{participant_path}/{person}/{task}-look_ahead_by_{t}-formatted_keystrokes.pkl"
-                
+            
+            participant_outpath = f"{model_outpath}/{person}"
+            if not os.path.exists(participant_outpath):
+                os.mkdir(participant_outpath)
+
+            emb_outpath = f"{participant_outpath}/{task}_look_ahead_by_{t}-keystroke_embeddings.pkl"
+            if os.path.isfile(emb_outpath):
+                continue
+
             try:
                 with open(keystroke_path, 'rb') as f:
                     keystroke_dict = pickle.load(f)
@@ -187,10 +195,6 @@ def process_participants(model_name, model, tokenizer, task):
                 #print(f"No file for {person} on {task}")
                 continue
             
-            participant_outpath = f"{model_outpath}/{person}"
-            if not os.path.exists(participant_outpath):
-                os.mkdir(participant_outpath)
-
             keystroke_embeddings_by_vol = {}
             perplexities = {}
             for vol, keystrokes in keystroke_dict.items():
@@ -212,7 +216,7 @@ def process_participants(model_name, model, tokenizer, task):
             # z-score each feature across volumes, separately per layer
             z_scored_embeddings = z_score_embedding_dictionary(keystroke_embeddings_by_vol, layer_samples)
                 
-            with open(f"{participant_outpath}/{task}_look_ahead_by_{t}-keystroke_embeddings.pkl", 'wb') as f:
+            with open(emb_outpath, 'wb') as f:
                 pickle.dump(z_scored_embeddings, f)
 
             # saved separately so downstream code doesn't treat perplexity as a layer
@@ -241,6 +245,11 @@ def main():
         
         if model is None:
             continue
+
+        # Some tokenizers (e.g. StarCoder2) don't set model_max_length, so transformers fills in a
+        # 1e30 sentinel that overflows when used as max_length. Fall back to the model's context window.
+        if tokenizer.model_max_length > 1_000_000:
+            tokenizer.model_max_length = getattr(model.config, "max_position_embeddings", 2048)
 
         model.to(device) # Move model to appropriate device (e.g., GPU if available)
         model.eval() # Set model to evaluation mode

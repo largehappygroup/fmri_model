@@ -21,7 +21,7 @@ def read_pickle(path):
 
 def write_pickle(obj, path):
     with open(path, 'wb') as f:
-        pickle.dump(obj, path)
+        pickle.dump(obj, f)
 
 # read in atlases
 atlas_base_path = "/tank/home/zachkaras/fmri_model/analysis/pipeline/atlases"
@@ -122,7 +122,7 @@ def iterate_through_participants(filepath):
             #         band_alphas=band_alphas)
 
             with np.load(stat_file) as data:
-                # correlations = data['correlations']
+                correlations = data['correlations']
                 feature_correlations = data['feature_correlations'] # save
                 # r2 = data['r2'] 
                 r2_split = data['r2_split'] # save
@@ -152,15 +152,18 @@ def iterate_through_participants(filepath):
                 feature_correlations = np.array(feature_correlations)
                 top_voxel_idx = (np.where(feature_correlations > cutoff))[0]
             
-            top_voxel_vals = feature_correlations[top_voxel_idx]
+            top_voxel_vals_full_model = correlations[top_voxel_idx]
+            top_voxel_vals_features = feature_correlations[top_voxel_idx]
             top_r2_regressors = r2_split[regressor_idx][top_voxel_idx]
             top_r2_features = r2_split[feature_idx][top_voxel_idx]
             
             # Using z-scored correlation coefficients for downstream correlation tests
             top_vals = feature_correlations[np.where(feature_correlations > cutoff)[0]]
 
-            if len(top_vals) == 0:
-                print(sf, len(feature_correlations), feature_correlations[0:20])
+            # if len(top_vals) == 0:
+            #     # print(sf, len(feature_correlations), feature_correlations[0:20])
+            #     continue
+            
             participant_means = float(np.mean(top_vals))
         
             # parcel nums contains schaefer parcel numbers for each voxel location
@@ -185,7 +188,8 @@ def iterate_through_participants(filepath):
                 'look_ahead' : info.look_ahead,
                 'layer' : info.layer,
                 'top_voxel_idx' : top_voxel_idx,
-                'top_voxel_vals' : top_voxel_vals,
+                'top_voxel_vals_features' : top_voxel_vals_features,
+                'top_voxel_vals_full_model': top_voxel_vals_full_model,
                 'participant_means' : participant_means,
                 'top_r2_regressors' : top_r2_regressors,
                 'top_r2_features' : top_r2_features
@@ -208,7 +212,7 @@ def main():
 
     outpath = "/tank/home/zachkaras/fmri_model_data/intermediate_results"
 
-    write_pickle(records, f"{outpath}/all_results_banded_ridge.pkl")
+    write_pickle(records, f"{outpath}/all_results_banded_ridge_preliminary.pkl")
 
 if __name__ == "__main__":
     main()

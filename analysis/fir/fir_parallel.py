@@ -51,10 +51,10 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 
 # ALLOWED_CORES = list(range(0,40))
 ALLOWED_CORES = list(range(0,25))
-WORKERS_PER_GPU = 2 # processes sharing each GPU; each one batches over many voxels already
+WORKERS_PER_GPU = 3 # processes sharing each GPU; each one batches over many voxels already
 # Voxels processed at once on the GPU. Larger = faster but more GPU memory per worker.
 # Lower this if you hit CUDA out-of-memory errors (e.g. when other people are using the GPU).
-GPU_TARGETS_BATCH = 10000
+GPU_TARGETS_BATCH = 20000
 CPU_TARGETS_BATCH = 2000
 
 parser = argparse.ArgumentParser(description="Toggling GPU usage")

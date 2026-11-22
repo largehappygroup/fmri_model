@@ -190,8 +190,8 @@ def process_participant_lookahead(p, task, model_path, model, ndelays, t):
     # Compute PCA once per layer, then apply each delay set
     for l, sig in signal.items():
         all_done = all(
-            os.path.exists(f"{outputdir}/{model}-{task}-look_ahead_by_{t}-ndelays_{d}-fir_embedding-{l}-regressor+features.pkl")
-            and os.path.exists(f"{outputdir}/{model}-{task}-look_ahead_by_{t}-ndelays_{d}-fir_embedding-{l}-only_regressor.pkl")
+            os.path.exists(f"{outputdir}/{model}-{task}-look_ahead_by_{t}-ndelays_{d}-fir_embedding-{l}-regressors.pkl")
+            and os.path.exists(f"{outputdir}/{model}-{task}-look_ahead_by_{t}-ndelays_{d}-fir_embedding-{l}-features.pkl")
             for d in ndelays
         )
         if all_done:
