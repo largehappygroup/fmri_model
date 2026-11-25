@@ -144,7 +144,7 @@ def extract_summary_token(embedding, token_idx=-1):
     sm_vector = embedding[token_idx]
     return sm_vector.numpy()
 
-def pluck_intermediate_layers(embeddings, num_samples=8):
+def pluck_intermediate_layers(embeddings, num_samples=10):
     all_layers = list(embeddings.keys())
     num_layers = len(all_layers)
     indices = np.linspace(1, num_layers - 1, num_samples, dtype=int)

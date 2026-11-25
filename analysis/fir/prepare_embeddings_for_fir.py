@@ -210,7 +210,10 @@ def process_participant_lookahead(p, task, model_path, model, ndelays, t):
             assert len(regressors) == len(sig_pca), f"{p} {task} {l}: {len(regressors)} regressor vols vs {len(sig_pca)} embedding vols"
 
             delayed_sig = make_delayed(sig_pca, delays) if d > 0 else sig_pca
-            delayed_regressor = make_delayed(regressors, delays) if d > 0 else regressors
+            delayed_keys = make_delayed(regressors[:,[0]], delays) if d > 0 else regressors[:,[0]]
+            delayed_task = make_delayed(regressors[:,[1]], delays) if d > 0 else regressors[:,[1]]
+            delayed_regressor = np.hstack((delayed_keys, delayed_task))
+            # delayed_regressor = make_delayed(regressors, delays) if d > 0 else regressors
 
             # Delays are computed on the full timeline above, so outlier volumes are only removed now
             keep = np.ones(delayed_sig.shape[0], dtype=bool)
@@ -229,7 +232,7 @@ def init_worker():
 
 def run_participants(model_path, model, task):
     participants = os.listdir(model_path)
-    ndelays = [0, 4, 10, 16, 20]
+    ndelays = [0, 4, 10, 18, 28]
     look_ahead_by = [0, 1, 3, 5, 10]
 
     jobs = [(p, t) for p in participants for t in look_ahead_by]

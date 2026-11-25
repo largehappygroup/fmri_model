@@ -28,11 +28,7 @@ from sklearn.metrics.pairwise import cosine_similarity
 from concurrent.futures import ProcessPoolExecutor, as_completed
 
 # TODO - differences between the two tasks
-# TODO - for each voxel, mean prediction accuracy over participants
 # TODO - correct correlations for multiple comparisons
-# TODO - no flatmaps
-# TODO - trends across layers. variance explained?
-# TODO - perplexity scores for code and prose participants wrote
 
 # RQs
 # How well does the approach work (compared to baselines and confounds)
@@ -51,10 +47,10 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 
 # ALLOWED_CORES = list(range(0,40))
 ALLOWED_CORES = list(range(0,25))
-WORKERS_PER_GPU = 3 # processes sharing each GPU; each one batches over many voxels already
+WORKERS_PER_GPU = 2 # processes sharing each GPU; each one batches over many voxels already
 # Voxels processed at once on the GPU. Larger = faster but more GPU memory per worker.
 # Lower this if you hit CUDA out-of-memory errors (e.g. when other people are using the GPU).
-GPU_TARGETS_BATCH = 20000
+GPU_TARGETS_BATCH = 10000
 CPU_TARGETS_BATCH = 2000
 
 parser = argparse.ArgumentParser(description="Toggling GPU usage")
@@ -191,11 +187,14 @@ def make_and_save_plots(outpath, meta_data, bscorrs, fmri_test, stat, predicted_
     gc.collect()
 
 def get_band_slices(features, regressors):
-    feature_names = ["regressors", "features"]
+    feature_names = ["num_keys_regressor", "task_design_regressor", "features"]
     features_width = features.shape[1]
     regressors_width = regressors.shape[1]
+    keys_regressor_width = regressors.shape[1]//2
+    task_regressor_width = regressors.shape[1]//2
     return {
-        "regressors": slice(0, regressors_width),
+        "keys_regressor": slice(0, keys_regressor_width),
+        "task_regressor": slice(keys_regressor_width,keys_regressor_width+task_regressor_width),
         "features": slice(regressors_width, regressors_width+features_width)
     }
 
@@ -309,6 +308,7 @@ def load_and_split_embeddings(feature_path, regressor_path, split_point):
     with open(regressor_path, 'rb') as f:
         regressors = pickle.load(f)
 
+    # for regressors, num_keys is first, task_design is second
     band_slices = get_band_slices(features, regressors)
 
     # Combining into one matrix
