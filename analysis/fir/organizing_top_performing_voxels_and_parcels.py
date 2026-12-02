@@ -36,22 +36,8 @@ atlas = nib.load(f"{atlas_base_path}/Schaefer2018_400Parcels_7Networks_order_FSL
 atlas_vec = atlas.get_fdata().flatten()
 atlas_only_brain = atlas_vec[brain_idx] # contains the schaefer parcel numbers
 cortex_vx = np.where(atlas_only_brain != 0)[0]
-# parcel_nums = atlas_only_brain[cortex_vx]
-# hemis = ['Left' if ((parcel <= 200) & (parcel > 0)) else 'Right' for parcel in parcel_nums]
-
-# # Loading in atlas and labels for harvard-oxford atlas regions
-# hox_data = datasets.fetch_atlas_harvard_oxford('cort-maxprob-thr25-2mm')
-# hox = nib.load(hox_data['filename']).get_fdata()
-# hox_vec = hox.flatten()
-# hox_only_brain = hox_vec[brain_idx]
-# hox_nums = hox_only_brain[cortex_vx] # Obtaining voxels in Harvard Oxford atlas that are in the schaefer atlas.
-#                                      #      The voxels in the Schaefer atlas that correspond to empty space in HarvOx atlas (values of 0) will get filtered out when we match to region names.
-
-# hox_label_path = "/home/zachkaras/atlases/HarvardOxford-Cortical.xml"
-# hox_labels = [label.text for label in ET.parse(hox_label_path).getroot().iter('label')] # indices are the region numbers - need to add one though
 
 # Making empty templates to save output
-# empty_schaefer = np.zeros(atlas_only_brain.shape)
 empty_mni = np.zeros(atlas_vec.shape)
 
 class Regression_Info(object):
@@ -99,9 +85,6 @@ def iterate_through_participants(filepath):
         print(p)
         datapath = f"{filepath}/{p}"
         files = os.listdir(datapath)
-        # stat_files = [f for f in files if re.search(stat, f) and not re.search(r'only_regressor|\+', f)]
-        # output_files = [f for f in files if re.search(stat, f) and re.search('\+', f)]
-
     
         # iterating through the stat files
         # these are vectors of correlation coefficients between predicted and recorded signal
@@ -113,39 +96,17 @@ def iterate_through_participants(filepath):
             
             stat_file = f"{datapath}/{sf}"
 
-            # np.savez_compressed(outfile, 
-            #         correlations=corrs, 
-            #         feature_correlations=feature_corrs,
-            #         r2=R2, 
-            #         r2_split=np.stack([R2_split[n] for n in band_slices]), 
-            #         band_labels=np.array(list(band_slices)), 
-            #         band_alphas=band_alphas)
-
             with np.load(stat_file) as data:
                 correlations = data['correlations']
-                feature_correlations = data['feature_correlations'] # save
-                # r2 = data['r2'] 
-                r2_split = data['r2_split'] # save
-                # band_labels = data['band_labels'] # save
-                # alphas = data['band_alphas']
-            regressor_idx = 0
-            feature_idx = 1
-            # print(type(r2_split), r2_split.shape)
-            # try:
-            #     stat_vec = read_pickle(stat_file)
-            # except:
-            #     print(f"issue with {p}: {sf}")
-            # with open(stat_file, 'rb') as f:
-            #     try:
-            #         stat_vec = pickle.load(f) # stat vec is just voxels from the schaefer parcel, about 130k voxels
-            #     except:
-            #         print(f"issue with {p}: {sf}")
+                feature_correlations = data['feature_correlations']
+                r2_split = data['r2_split']
+            key_regressor_idx = 0
+            task_regressor_idx = 1
+            feature_idx = 2
             
             # filter to top 10k, 10k is default parameter but can be changed with threshold argument
-            # z_vec = np.arctanh(stat_vec)
             cutoff = find_cutoff(feature_correlations)
 
-            # print(cutoff, type(stat_vec), stat_vec[0:10])
             try:
                 top_voxel_idx = (np.where(feature_correlations > cutoff))[0]
             except:
@@ -154,32 +115,12 @@ def iterate_through_participants(filepath):
             
             top_voxel_vals_full_model = correlations[top_voxel_idx]
             top_voxel_vals_features = feature_correlations[top_voxel_idx]
-            top_r2_regressors = r2_split[regressor_idx][top_voxel_idx]
+            top_r2_key_regressors = r2_split[key_regressor_idx][top_voxel_idx]
+            top_r2_task_regressors = r2_split[task_regressor_idx][top_voxel_idx]
             top_r2_features = r2_split[feature_idx][top_voxel_idx]
             
-            # Using z-scored correlation coefficients for downstream correlation tests
-            top_vals = feature_correlations[np.where(feature_correlations > cutoff)[0]]
-
-            # if len(top_vals) == 0:
-            #     # print(sf, len(feature_correlations), feature_correlations[0:20])
-            #     continue
-            
-            participant_means = float(np.mean(top_vals))
-        
-            # parcel nums contains schaefer parcel numbers for each voxel location
-            # so this finds the corresponding parcels for the top voxels
-            # top_parcels = parcel_nums[top_voxel_idx]
-            # top_parcels = np.array([int(parcel) for parcel in top_parcels])
-
-            # # Mapping directly from voxel indices to HarvOx regions
-            # top_hox_idx = [int(idx) for idx in top_voxel_idx if hox_nums[idx] != 0] # finding locations for top 10k voxels 
-            # top_regions = hox_nums[top_hox_idx] # mapping to HarvOx region numbers
-            # top_regions = np.array([int(roi) for roi in top_regions])
-
-            # # finding corresponding hemispheres for voxel locations. Need to index by top_hox_idx to properly map to
-            # # correct locations in hemis list
-            # top_regions = [f"{hemis[top_hox_idx[i]]} {hox_labels[roi-1]}" for i,roi in enumerate(top_regions)]
-            
+            participant_means = float(np.mean(top_voxel_vals_features))
+    
             new_record = {
                 'participant' : p,
                 'task' : info.task,
@@ -191,7 +132,8 @@ def iterate_through_participants(filepath):
                 'top_voxel_vals_features' : top_voxel_vals_features,
                 'top_voxel_vals_full_model': top_voxel_vals_full_model,
                 'participant_means' : participant_means,
-                'top_r2_regressors' : top_r2_regressors,
+                'top_r2_key_regressors' : top_r2_key_regressors,
+                'top_r2_task_regressors': top_r2_task_regressors,
                 'top_r2_features' : top_r2_features
             }
             records.append(new_record)
@@ -212,7 +154,7 @@ def main():
 
     outpath = "/tank/home/zachkaras/fmri_model_data/intermediate_results"
 
-    write_pickle(records, f"{outpath}/all_results_banded_ridge_preliminary.pkl")
+    write_pickle(records, f"{outpath}/all_results_banded_ridge.pkl")
 
 if __name__ == "__main__":
     main()
