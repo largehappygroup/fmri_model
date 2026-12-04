@@ -66,13 +66,16 @@ def parse_regression_info(path):
     return info
 
 
-def find_cutoff(vec, threshold = 10**4):
-    
-    # I can find the threshold point based on sorting, then keep everything in the same place
-    copy = vec.copy()
-    copy.sort()
-    cutoff = copy[-threshold-1]
-    return cutoff
+def top_k_mask(vec, k=10**4):
+    # Boolean mask of the k largest values. NaNs can never be "top": they're ranked as -inf
+    # and dropped from the mask. (The old sort-based cutoff put NaNs at the end of the sorted
+    # array, so any NaN in the file could make the cutoff NaN and select zero voxels.)
+    vec = np.asarray(vec)
+    ranked = np.where(np.isnan(vec), -np.inf, vec)
+    top_idx = np.argpartition(ranked, -k)[-k:]
+    mask = np.zeros(vec.shape, dtype=bool)
+    mask[top_idx] = True
+    return mask & np.isfinite(vec)
 
 
 def iterate_through_participants(filepath):
@@ -104,14 +107,8 @@ def iterate_through_participants(filepath):
             task_regressor_idx = 1
             feature_idx = 2
             
-            # filter to top 10k, 10k is default parameter but can be changed with threshold argument
-            cutoff = find_cutoff(feature_correlations)
-
-            try:
-                top_voxel_idx = (np.where(feature_correlations > cutoff))[0]
-            except:
-                feature_correlations = np.array(feature_correlations)
-                top_voxel_idx = (np.where(feature_correlations > cutoff))[0]
+            # filter to top 10k, 10k is default parameter but can be changed with the k argument
+            top_voxel_idx = np.where(top_k_mask(feature_correlations))[0]
             
             top_voxel_vals_full_model = correlations[top_voxel_idx]
             top_voxel_vals_features = feature_correlations[top_voxel_idx]

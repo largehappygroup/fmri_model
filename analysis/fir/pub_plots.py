@@ -106,6 +106,54 @@ def summarize(per_subject, x_col, value_col, err='sd'):
     return out
 
 
+def summarize_within(per_subject, subject_col, cond_cols, value_col, group_cols=(),
+                     conf=0.95):
+    """Mean +/- within-participant CI (Cousineau 2005 with Morey 2008 correction).
+
+    Removes between-participant baseline differences before computing the CI, so
+    error bars reflect the repeated-measures comparison across `cond_cols` that a
+    paired test makes. Normalisation and the correction are done separately within
+    each combination of `group_cols` (e.g. model x task).
+
+    per_subject: one row per participant x condition (x group).
+    Participants missing any condition within a group are dropped from that group.
+    Returns columns: group_cols + cond_cols, mean, err, count.
+    """
+    from scipy import stats
+    cond_cols, group_cols = list(cond_cols), list(group_cols)
+    d = per_subject[[subject_col, value_col] + cond_cols + group_cols].copy()
+    if not group_cols:
+        d['_g'] = 0
+        group_cols_eff = ['_g']
+    else:
+        group_cols_eff = group_cols
+    d['_cond'] = list(zip(*[d[c] for c in cond_cols]))
+
+    # Keep only participants with every condition in their group (balanced design).
+    n_cond = d.groupby(group_cols_eff)['_cond'].transform('nunique')
+    n_have = d.groupby(group_cols_eff + [subject_col])['_cond'].transform('nunique')
+    dropped = d.loc[n_have < n_cond, group_cols_eff + [subject_col]].drop_duplicates()
+    if len(dropped):
+        print(f"summarize_within: dropping {len(dropped)} incomplete participant/group rows")
+    d = d[n_have == n_cond].copy()
+    n_cond = n_cond[d.index]
+
+    subj_mean = d.groupby(group_cols_eff + [subject_col])[value_col].transform('mean')
+    grand = d.groupby(group_cols_eff)[value_col].transform('mean')
+    d['_norm'] = d[value_col] - subj_mean + grand
+    d['_J'] = n_cond
+
+    out = (d.groupby(group_cols_eff + cond_cols)
+             .agg(mean=(value_col, 'mean'), sd_norm=('_norm', 'std'),
+                  count=(value_col, 'count'), J=('_J', 'first'))
+             .reset_index())
+    morey = np.sqrt(out['J'] / (out['J'] - 1))
+    tcrit = stats.t.ppf(0.5 + conf / 2, out['count'] - 1)
+    out['err'] = tcrit * out['sd_norm'] / np.sqrt(out['count']) * morey
+    out = out.drop(columns=['sd_norm', 'J'] + (['_g'] if not group_cols else []))
+    return out
+
+
 def panel_label(ax, letter, x=-0.18, y=1.08):
     ax.text(x, y, letter, transform=ax.transAxes, fontsize=8, fontweight='bold',
             va='bottom', ha='left')
