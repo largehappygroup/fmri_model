@@ -45,6 +45,23 @@ FAMILIES = {
 }
 FAMILY_COLORS = {'Encoders': '#257de0', 'General decoders': '#f47230', 'Code LLMs': '#00b894'}
 MODEL_FAMILY = {m: f for f, ms in FAMILIES.items() for m in ms}
+
+# Per-model style, shared by panels b-d and e (so e doubles as the legend):
+#   hue   = family,  shade = size (smaller model = family base colour, larger = darker step),
+#   line  = lineage (BERT/GPT-2/CodeGemma solid, CodeBERT/DeepSeek dashed, StarCoder2 dotted).
+# Light/dark pairs validated: normal-vision dE >= 17 within every family.
+DARK = {'Encoders': '#0f4a96', 'General decoders': '#a8440f', 'Code LLMs': '#00735c'}
+SOLID, DASHED, DOTTED = '-', (0, (4, 1.5)), (0, (1, 1.2))
+_STYLE_SPEC = {   # model: (dark shade?, linestyle)
+    'bert_base': (False, SOLID), 'bert_large': (True, SOLID), 'codebert': (False, DASHED),
+    'gpt2': (False, SOLID), 'gpt2_xl': (True, SOLID),
+    'codegemma_2b': (False, SOLID), 'codegemma_7b': (True, SOLID),
+    'deepseek_2b': (False, DASHED), 'deepseek_6b': (True, DASHED),
+    'starcoder2_3b': (False, DOTTED), 'starcoder2_7b': (True, DOTTED),
+}
+MODEL_STYLE = {m: dict(color=(DARK if dark else FAMILY_COLORS)[MODEL_FAMILY[m]], ls=ls)
+               for m, (dark, ls) in _STYLE_SPEC.items()}
+MODEL_LW = 0.8
 INK = '#191919'
 INK2 = '#666666'
 DIVERGING = LinearSegmentedColormap.from_list('div', ['#1757ac', '#84b9f3', '#efefef',
@@ -84,8 +101,8 @@ def marginal_panel(ax, df, task, x, xticks, xlabel):
     subj = per_subject(df[df['task'] == task], x)
     for model in models_present(subj):
         m = subj[subj['model'] == model].groupby(x)[VALUE].mean()
-        ax.plot(m.index, m.values, color=FAMILY_COLORS[MODEL_FAMILY[model]],
-                lw=0.6, alpha=0.85, zorder=2)
+        ax.plot(m.index, m.values, color=MODEL_STYLE[model]['color'],
+                ls=MODEL_STYLE[model]['ls'], lw=MODEL_LW, zorder=2)
     # Across-model mean: average the models within each participant, then CI across participants.
     pooled = subj.groupby(['participant', x])[VALUE].mean().reset_index()
     s = pp.summarize_within(pooled, 'participant', [x], VALUE).sort_values(x)
@@ -102,8 +119,8 @@ def depth_panel(ax, df, task):
                .mean().reset_index())
     for model in models_present(subj):
         m = subj[subj['model'] == model].groupby('depth')[VALUE].mean()
-        ax.plot(m.index, m.values, color=FAMILY_COLORS[MODEL_FAMILY[model]],
-                lw=0.6, alpha=0.85, zorder=2)
+        ax.plot(m.index, m.values, color=MODEL_STYLE[model]['color'],
+                ls=MODEL_STYLE[model]['ls'], lw=MODEL_LW, zorder=2)
     # Mean over models at each sampled-layer position; x = mean relative depth of that position.
     pooled = subj.groupby(['participant', 'layer_rank'])[VALUE].mean().reset_index()
     s = pp.summarize_within(pooled, 'participant', ['layer_rank'], VALUE)
@@ -119,35 +136,49 @@ def depth_panel(ax, df, task):
 
 
 def forest_panel(ax, df):
-    """Code - Prose per participant (mean over all parameters and layers), mean +/- 95% CI."""
-    subj = df.groupby(['model', 'participant', 'task'])[VALUE].mean().unstack('task').dropna()
-    rows = []
-    for model in models_present(df):
-        d = (subj.loc[model, 'code'] - subj.loc[model, 'prose']).values
-        rows.append((pp.MODEL_LABELS[model], d, FAMILY_COLORS[MODEL_FAMILY[model]]))
-    allm = subj.groupby('participant').mean()
-    rows.append(('All models', (allm['code'] - allm['prose']).values, INK))
+    """Code - Prose per participant (mean over all parameters and layers), mean +/- 95% CI.
 
-    n_rows = len(rows)
-    for i, (label, d, color) in enumerate(rows):
-        y = n_rows - 1 - i + (0 if label != 'All models' else -0.4)
-        mean = d.mean()
-        half = stats.t.ppf(0.975, len(d) - 1) * d.std(ddof=1) / np.sqrt(len(d))
-        p = stats.ttest_1samp(d, 0).pvalue
-        ax.plot([mean - half, mean + half], [y, y], color=color, lw=0.9, zorder=2,
-                solid_capstyle='butt')
-        ax.plot(mean, y, 'o' if label != 'All models' else 'D', color=color,
-                ms=3.2 if label != 'All models' else 3.6, mec='white', mew=0.4, zorder=3)
-        rows[i] = (label, y, p)
+    Each model's CI line uses that model's colour and line style from panels b-d, and
+    models are grouped under family headers, so this panel doubles as the legend.
+    """
+    subj = df.groupby(['model', 'participant', 'task'])[VALUE].mean().unstack('task').dropna()
+    present = models_present(df)
+
+    def ci(d):
+        return d.mean(), stats.t.ppf(0.975, len(d) - 1) * d.std(ddof=1) / np.sqrt(len(d))
+
+    y, ticks, labels = 0.0, [], []
+    for fam, members in FAMILIES.items():
+        members = [m for m in members if m in present]
+        if not members:
+            continue
+        ax.text(-0.02, y, fam, transform=ax.get_yaxis_transform(), ha='right', va='center',
+                fontsize=5.5, fontstyle='italic', color=INK2)
+        y -= 1
+        for model in members:
+            d = (subj.loc[model, 'code'] - subj.loc[model, 'prose']).values
+            mean, half = ci(d)
+            st = MODEL_STYLE[model]
+            ax.plot([mean - half, mean + half], [y, y], color=st['color'], ls=st['ls'],
+                    lw=1.0, zorder=2, solid_capstyle='butt', dash_capstyle='butt')
+            ax.plot(mean, y, 'o', color=st['color'], ms=3.0, mec='white', mew=0.4, zorder=3)
+            ticks.append(y); labels.append(pp.MODEL_LABELS[model])
+            y -= 1
+        y -= 0.35   # gap between families
+    allm = subj.groupby('participant').mean()
+    mean, half = ci((allm['code'] - allm['prose']).values)
+    ax.plot([mean - half, mean + half], [y, y], color=INK, lw=1.2, zorder=2,
+            solid_capstyle='butt')
+    ax.plot(mean, y, 'D', color=INK, ms=3.4, mec='white', mew=0.4, zorder=3)
+    ticks.append(y); labels.append('All models')
+
     ax.axvline(0, color=INK2, lw=0.5, ls=(0, (2, 2)), zorder=1)
-    ax.set_yticks([y for _, y, _ in rows], [lab for lab, _, _ in rows])
-    for tick, (lab, _, _) in zip(ax.get_yticklabels(), rows):
-        if lab == 'All models':
-            tick.set_fontweight('bold')
-    ax.tick_params(axis='y', length=0)
+    ax.set_yticks(ticks, labels)
+    ax.get_yticklabels()[-1].set_fontweight('bold')
+    ax.tick_params(axis='y', length=0, pad=6)
     ax.spines['left'].set_visible(False)
-    ax.set_ylim(-1.0, n_rows - 0.4)
-    ax.set_xlabel('Code − Prose (Pearson $r$)')
+    ax.set_ylim(y - 0.6, 0.6)
+    ax.set_xlabel('Code − Prose (Pearson $r$), mean ± 95% CI')
     return len(allm)
 
 
@@ -184,11 +215,12 @@ def main_figure(df):
     for ax in [ax_b[1], ax_c[0], ax_c[1], ax_d[1]]:
         ax.tick_params(labelleft=False)
 
-    handles = [Line2D([], [], color=c, lw=1.0, label=f) for f, c in FAMILY_COLORS.items()]
-    handles.append(Line2D([], [], color=INK, lw=1.2, marker='o', ms=2.8, mec='white',
-                          mew=0.4, label='Mean of models ± 95% within-participant CI'))
-    fig.legend(handles=handles, loc='outside upper center', ncol=4, handlelength=1.6,
-               columnspacing=1.6)
+    handles = [Line2D([], [], color=INK, lw=1.2, marker='o', ms=2.8, mec='white',
+                      mew=0.4, label='Mean of models ± 95% within-participant CI'),
+               Line2D([], [], color=INK2, lw=MODEL_LW, ls=DASHED,
+                      label='Individual models (colour and line style as in e)')]
+    fig.legend(handles=handles, loc='outside upper center', ncol=2, handlelength=2.2,
+               columnspacing=2.0)
 
     # Panel letters: settle the layout, freeze it, then put each letter at the left edge of
     # its panel's full extent (tick labels included) so it never overlaps or gets clipped.

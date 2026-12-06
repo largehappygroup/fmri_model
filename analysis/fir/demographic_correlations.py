@@ -46,12 +46,18 @@ CONFOUND_VARIABLES = {
     'Prose Typing Ratio': 'prose_typing_ratio',
     'Code Perplexity': 'code_mean_ppl_z',              # mean z-scored log perplexity
     'Prose Perplexity': 'prose_mean_ppl_z',
+    'Code Frame. Disp.': 'code_fd',
+    'Prose Frame. Disp.': 'prose_fd',
+    'Code Text Length' : 'code_text',
+    'Prose Text Length': 'prose_text'
 }
 TASK_EXCLUDE = {
     'code': {'Prose Editing', 'Prose Total Keystrokes',
-             'Prose Typing Speed', 'Prose Typing Ratio', 'Prose Perplexity'},
+             'Prose Typing Speed', 'Prose Typing Ratio', 'Prose Perplexity', 
+             'Prose Frame. Disp.', 'Prose Text Length'},
     'prose': {'Code Editing', 'Code Total Keystrokes', 'Code Correct',
-              'Code Typing Speed', 'Code Typing Ratio', 'Code Perplexity'},
+              'Code Typing Speed', 'Code Typing Ratio', 'Code Perplexity', 
+              'Code Frame. Disp.', 'Code Text Length'},
 }
 
 # Color = model family, marker/line style = size within family (composite encoding, since
@@ -167,6 +173,10 @@ def load_confounds(participants, look_ahead=0):
             'prose_typing_ratio': d.prose_typing_ratio,
             'code_mean_ppl_z': d.code_perplexity['ppl_z'].mean(),
             'prose_mean_ppl_z': d.prose_perplexity['ppl_z'].mean(),
+            'code_fd' : d.code_fd.mean(),
+            'prose_fd': d.prose_fd.mean(),
+            'code_text': d.code_text_on_screen.mean(),
+            'prose_text':d.prose_text_on_screen.mean(),
         }
     return pd.DataFrame.from_dict(rows, orient='index')
 
