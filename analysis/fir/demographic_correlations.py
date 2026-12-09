@@ -7,17 +7,22 @@ layer's top-k voxels, ranked by feature_correlations). This matches how `top_vox
 `participant_means` are computed in organizing_top_performing_voxels_and_parcels.py, but reads the
 .npz files directly so the 37 GB results pickle never has to be loaded.
 """
+
+# What explains the difference in modeling performance between code and prose
+# look at code and prose ratings
 import os
 import glob
 import pickle
+import confounds
 import numpy as np
 import pandas as pd
 from scipy import stats
-from statsmodels.stats.multitest import multipletests
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
+import statsmodels.formula.api as smf
+from statsmodels.stats.multitest import multipletests
+from statsmodels.stats.outliers_influence import variance_inflation_factor
 
-import confounds
 
 DATAPATH = "/tank/home/zachkaras/fmri_model_data/ridge_regression_pca_params"
 SURVEY_PATH = "/tank/home/zachkaras/fmri_model/master-survey-data.csv"
@@ -203,8 +208,21 @@ def correct_pvalues(corr, family='task'):
     return corr
 
 
-def correlation_table(perf, demo, variables=VARIABLES, family='task'):
-    """Pearson r / p / n for every task x model x variable, plus FDR and Bonferroni corrected p."""
+def correlation_table(perf, demo, variables=VARIABLES, family='task', include_mean=True):
+    """Pearson r / p / n for every task x model x variable, plus FDR and Bonferroni corrected p.
+
+    include_mean adds model == 'mean' rows: each participant's performance averaged over all
+    models. Those rows are corrected as their own family, so the per-model q-values are the same
+    with or without them."""
+    corr = _correlations(perf, demo, variables, family)
+    if include_mean:
+        mean_perf = (perf.groupby(['participant', 'task'], as_index=False).performance.mean()
+                     .assign(model='mean'))
+        corr = pd.concat([corr, _correlations(mean_perf, demo, variables, family)], ignore_index=True)
+    return corr
+
+
+def _correlations(perf, demo, variables, family):
     out = []
     for (task, model), g in perf.groupby(['task', 'model']):
         for var_label, col in variables.items():
@@ -217,6 +235,102 @@ def correlation_table(perf, demo, variables=VARIABLES, family='task'):
             r, pval = stats.pearsonr(x[ok], y[ok]) if ok.sum() > 2 else (np.nan, np.nan)
             out.append(dict(task=task, model=model, variable=var_label, r=r, p=pval, n=int(ok.sum())))
     return correct_pvalues(pd.DataFrame(out), family=family)
+
+
+# Dropped from the regressions only (correlations/plots still use them): total keystrokes is
+# collinear with typing speed (code r = 1.00, prose r = 0.99), so typing speed is kept.
+REGRESSION_EXCLUDE = {
+    'code': {'Code Total Keystrokes'},
+    'prose': {'Prose Total Keystrokes'},
+}
+
+
+def task_predictors(task, variables=None, exclude=REGRESSION_EXCLUDE):
+    """{label: column} of the independent variables used for `task` (task-irrelevant ones and
+    `exclude[task]` dropped)."""
+    variables = variables or {**VARIABLES, **CONFOUND_VARIABLES}
+    drop = TASK_EXCLUDE[task] | (exclude or {}).get(task, set())
+    return {k: v for k, v in variables.items() if k not in drop}
+
+
+def best_model(perf):
+    """Model with the highest mean performance, averaged over participants and both tasks."""
+    return perf.groupby('model').performance.mean().idxmax()
+
+
+def performance_target(perf, target):
+    """Wide participant x task table of performance for one model, or the mean over all models
+    when target == 'mean'. Index is the int participant id."""
+    p = perf if target == 'mean' else perf[perf.model == target]
+    wide = p.pivot_table(index='participant', columns='task', values='performance', aggfunc='mean')
+    wide.index = wide.index.astype(int)
+    return wide
+
+
+def fit_regression(perf, demo, task, target, variables=None):
+    """OLS of performance on all of the task's predictors at once (complete cases only).
+
+    Outcome and predictors are z-scored, so coefficients are standardized betas and directly
+    comparable across predictors. Returns (fitted statsmodels result, coefficient table)."""
+    preds = task_predictors(task, variables)
+    y = performance_target(perf, target)[task].rename('performance')
+    df = demo[list(preds.values())].join(y, how='inner').dropna()
+    z = (df - df.mean()) / df.std(ddof=1)
+    res = smf.ols('performance ~ ' + ' + '.join(preds.values()), data=z).fit()
+
+    X = z[list(preds.values())].assign(const=1.0)
+    label = {v: k for k, v in preds.items()}
+    ci = res.conf_int()
+    coefs = pd.DataFrame({
+        'task': task, 'target': target,
+        'variable': [label[c] for c in preds.values()],
+        'beta': res.params[list(preds.values())].values,
+        'se': res.bse[list(preds.values())].values,
+        'ci_low': ci.loc[list(preds.values()), 0].values,
+        'ci_high': ci.loc[list(preds.values()), 1].values,
+        't': res.tvalues[list(preds.values())].values,
+        'p': res.pvalues[list(preds.values())].values,
+        'vif': [variance_inflation_factor(X.values, i) for i in range(len(preds))],
+    })
+    coefs['p_fdr'] = multipletests(coefs.p, method='fdr_bh')[1]   # within this regression
+    coefs['n'] = int(res.nobs)
+    coefs['k'] = len(preds)
+    coefs['r2'] = res.rsquared
+    coefs['adj_r2'] = res.rsquared_adj
+    coefs['F_p'] = res.f_pvalue
+    return res, coefs
+
+
+def regression_tables(perf, demo, targets, variables=None, verbose=True):
+    """Fit fit_regression for every task x target; returns one long coefficient table."""
+    out = []
+    for target in targets:
+        for task in ('code', 'prose'):
+            res, coefs = fit_regression(perf, demo, task, target, variables)
+            out.append(coefs)
+            if verbose:
+                name = 'mean of all models' if target == 'mean' else MODELS[target][0]
+                print(f"\n=== {task.upper()} | {name} | n = {int(res.nobs)}, k = {coefs.k[0]} predictors, "
+                      f"R2 = {res.rsquared:.3f}, adj R2 = {res.rsquared_adj:.3f}, "
+                      f"F({res.df_model:.0f}, {res.df_resid:.0f}) = {res.fvalue:.2f}, p = {res.f_pvalue:.4f}")
+                print(coefs[['variable', 'beta', 'ci_low', 'ci_high', 'p', 'p_fdr', 'vif']]
+                      .to_string(index=False, float_format=lambda v: f"{v:.3f}"))
+    return pd.concat(out, ignore_index=True)
+
+
+def code_prose_correlation(perf, targets):
+    """Across participants, correlate code-task with prose-task performance (Pearson and Spearman),
+    and paired t-test the code - prose difference, for each target (a model key or 'mean')."""
+    out = []
+    for target in targets:
+        w = performance_target(perf, target).dropna()
+        r, p = stats.pearsonr(w.code, w.prose)
+        rho, p_s = stats.spearmanr(w.code, w.prose)
+        t, p_t = stats.ttest_rel(w.code, w.prose)
+        out.append(dict(target=target, n=len(w), pearson_r=r, pearson_p=p, spearman_rho=rho,
+                        spearman_p=p_s, mean_code=w.code.mean(), mean_prose=w.prose.mean(),
+                        paired_t=t, paired_p=p_t))
+    return pd.DataFrame(out)
 
 
 def plot_task(perf, demo, task, variables=VARIABLES, ncols=3, save=True, suffix='', corr=None):
@@ -246,7 +360,7 @@ def plot_task(perf, demo, task, variables=VARIABLES, ncols=3, save=True, suffix=
         ax.set_xlabel(var_label, fontsize=12)
         title = var_label
         if corr is not None:
-            c = corr[(corr.task == task) & (corr.variable == var_label)]
+            c = corr[(corr.task == task) & (corr.variable == var_label) & (corr.model != 'mean')]
             if len(c):
                 n_sig = int((c.p_fdr < 0.05).sum())
                 stats_line = (f"r = {c.r.min():.2f} to {c.r.max():.2f}\n"
@@ -278,11 +392,13 @@ def plot_task(perf, demo, task, variables=VARIABLES, ncols=3, save=True, suffix=
 
 def plot_r_heatmap(corr, task, variables=VARIABLES, save=True, suffix=''):
     """Companion view: model x variable grid of Pearson r, easier to scan than 11 lines.
+    A 'mean' model in `corr` (see correlation_table) is drawn as a bottom row, set off by a line.
     * = FDR q < .05, ** = also Bonferroni p < .05 (both corrected within the family used in correlation_table)."""
     t = corr[corr.task == task]
-    r = t.pivot(index='model', columns='variable', values='r').reindex(list(MODELS))
-    q = t.pivot(index='model', columns='variable', values='p_fdr').reindex(list(MODELS))
-    pb = t.pivot(index='model', columns='variable', values='p_bonf').reindex(list(MODELS))
+    rows = [m for m in list(MODELS) + ['mean'] if m in set(t.model)]
+    r = t.pivot(index='model', columns='variable', values='r').reindex(rows)
+    q = t.pivot(index='model', columns='variable', values='p_fdr').reindex(rows)
+    pb = t.pivot(index='model', columns='variable', values='p_bonf').reindex(rows)
     cols = [v for v in variables if v in r.columns]
     r, q, pb = r[cols], q[cols], pb[cols]
     fig, ax = plt.subplots(figsize=(1.3 * len(cols) + 2, 0.45 * len(r) + 1.5))
@@ -295,7 +411,10 @@ def plot_r_heatmap(corr, task, variables=VARIABLES, save=True, suffix=''):
                 ax.text(j, i, f"{v:.2f}{star}", ha='center', va='center',
                         fontsize=9, color='white' if abs(v) > 0.4 else '#222')
     ax.set_xticks(range(len(cols)), cols, rotation=35, ha='right')
-    ax.set_yticks(range(len(r)), [MODELS[m][0] for m in r.index])
+    ax.set_yticks(range(len(r)), [MODELS[m][0] if m in MODELS else 'Mean of models' for m in r.index])
+    if 'mean' in r.index:   # separate the summary row from the individual models
+        ax.axhline(list(r.index).index('mean') - 0.5, color='white', linewidth=3)
+        ax.get_yticklabels()[list(r.index).index('mean')].set_fontweight('bold')
     ax.set_title(f"{task.capitalize()}: Pearson r  (* FDR q < .05, ** FDR q < .01, *** q < 0.001)", fontweight='bold')
     fig.colorbar(im, ax=ax, label='r', shrink=0.8)
     fig.tight_layout()
@@ -312,6 +431,21 @@ if __name__ == '__main__':
     demo = load_demographics()
     conf = load_confounds(sorted(perf.participant.unique()), look_ahead=0)
     demo = demo.join(conf, how='outer')
+
+    # best single model, then the per-participant mean over all models
+    best = best_model(perf)
+    targets = [best, 'mean']
+    print(f"\nBest-performing model: {MODELS[best][0]}")
+
+    # code vs. prose performance
+    cp = code_prose_correlation(perf, targets)
+    print("\nCode vs. prose performance across participants:")
+    print(cp.to_string(index=False, float_format=lambda v: f"{v:.4f}"))
+    cp.to_csv(f"{PLOT_DIR}/code_vs_prose_performance.csv", index=False)
+
+    # multiple regression: all of each task's variables of interest as simultaneous predictors
+    reg = regression_tables(perf, demo, targets)
+    reg.to_csv(f"{PLOT_DIR}/regression_all_predictors.csv", index=False)
 
     # each family is corrected separately, so adding the confounds doesn't change the
     # corrected p-values of the demographic variables
