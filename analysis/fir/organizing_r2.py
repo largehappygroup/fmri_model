@@ -2,15 +2,8 @@ import os
 import re
 import glob
 import pickle
-import random
-import cortex
 import numpy as np
 import pandas as pd
-import nibabel as nib
-import seaborn as sns
-from scipy import stats
-from collections import Counter
-import matplotlib.pyplot as plt
 
 
 bass_path = "/tank/home/zachkaras/fmri_model_data/ridge_regression_pca_params"
@@ -52,16 +45,18 @@ def load_results_wrapper(task, models=models, look_aheads=look_aheads, ndelays=n
                     for i, file in enumerate(files):
                         with np.load(file) as data:
                             # thresholded_r2 = np.full(n_vox, np.nan)
-                            r2 = data['r2_split'][2] # r2 of features
+                            # r2 = data['r2_split'][2] # r2 of features
                             # top_r2_idx = np.where(top_k_mask(r2))[0]
                             # thresholded_r2[top_r2_idx] = r2[top_r2_idx]
+                            feature_correlations = data['feature_correlations']
                             results.append({
                                 'participant' : p,
                                 'model' : m,
                                 'look_ahead': lh,
                                 'ndelays' : d,
                                 'relative_layer': i,
-                                'r2_vals' : r2
+                                # 'r2_vals' : r2,
+                                'feature_correlations': feature_correlations
                             })
 
     return pd.DataFrame(results)
@@ -73,21 +68,21 @@ def main():
     # best model
     print("best model")
     code_best = load_results_wrapper('code', models=best_model['model'], look_aheads=best_model['look_aheads'], ndelays=best_model['ndelays'])
-    write_pickle(code_best, f"{outpath}/code_best_model_organized_r2.pkl")
+    write_pickle(code_best, f"{outpath}/code_best_model_organized_correlations.pkl")
     del code_best
     
     prose_best = load_results_wrapper('prose', models=best_model['model'], look_aheads=best_model['look_aheads'], ndelays=best_model['ndelays'])
-    write_pickle(prose_best, f"{outpath}/prose_best_model_organized_r2.pkl")
+    write_pickle(prose_best, f"{outpath}/prose_best_model_organized_correlations.pkl")
     del prose_best
 
     # all results
     print("all models")
     code_all = load_results_wrapper('code')
-    write_pickle(code_best, f"{outpath}/code_all_models_organized_r2.pkl")
+    write_pickle(code_all, f"{outpath}/code_all_models_organized_correlations.pkl")
     del code_all
 
     prose_all = load_results_wrapper('prose')
-    write_pickle(prose_best, f"{outpath}/prose_all_models_organized_r2.pkl")
+    write_pickle(prose_all, f"{outpath}/prose_all_models_organized_correlations.pkl")
     del prose_all
 
 
